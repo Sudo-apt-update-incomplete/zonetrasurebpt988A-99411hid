@@ -163,6 +163,129 @@
         const restartBtn = document.getElementById('restartBtn');
         const powerupIndicator = document.getElementById('powerupIndicator');
 
+        // Audio Context
+        let audioCtx = null;
+        let musicOscillators = [];
+        let isMusicPlaying = false;
+        let musicInterval = null;
+        let currentNoteIndex = 0;
+
+        // Retro synthwave bassline pattern
+        const bassline = [130.81, 130.81, 146.83, 130.81, 164.81, 130.81, 146.83, 123.47];
+        const melody = [523.25, 0, 659.25, 523.25, 0, 783.99, 659.25, 523.25];
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playSound(frequency, duration, type = 'square', volume = 0.1, slideTo = null) {
+            if (!audioCtx) return;
+            
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            oscillator.type = type;
+            oscillator.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+            
+            if (slideTo) {
+                oscillator.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + duration);
+            }
+            
+            gainNode.gain.setValueAtTime(volume, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            
+            oscillator.start(audioCtx.currentTime);
+            oscillator.stop(audioCtx.currentTime + duration);
+        }
+
+        function playShootSound() {
+            playSound(880, 0.1, 'square', 0.05, 440);
+        }
+
+        function playExplosionSound() {
+            if (!audioCtx) return;
+            
+            const bufferSize = audioCtx.sampleRate * 0.3;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+            
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = buffer;
+            
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 1000;
+            
+            const gainNode = audioCtx.createGain();
+            gainNode.gain.setValueAtTime(0.15, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+            
+            noise.connect(filter);
+            filter.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            noise.start();
+        }
+
+        function playPowerupSound() {
+            playSound(523.25, 0.1, 'sine', 0.1);
+            setTimeout(() => playSound(659.25, 0.1, 'sine', 0.1), 100);
+            setTimeout(() => playSound(783.99, 0.15, 'sine', 0.1), 200);
+        }
+
+        function playHitSound() {
+            playSound(200, 0.2, 'sawtooth', 0.1, 100);
+        }
+
+        function playLevelUpSound() {
+            const notes = [523.25, 659.25, 783.99, 1046.50];
+            notes.forEach((freq, i) => {
+                setTimeout(() => playSound(freq, 0.2, 'square', 0.1), i * 100);
+            });
+        }
+
+        function startMusic() {
+            if (isMusicPlaying || !audioCtx) return;
+            isMusicPlaying = true;
+            currentNoteIndex = 0;
+            
+            musicInterval = setInterval(() => {
+                if (!isMusicPlaying) return;
+                
+                // Bass line
+                if (bassline[currentNoteIndex] > 0) {
+                    playSound(bassline[currentNoteIndex], 0.2, 'triangle', 0.08);
+                }
+                
+                // Melody (every other beat)
+                if (currentNoteIndex % 2 === 0 && melody[currentNoteIndex / 2] > 0) {
+                    playSound(melody[currentNoteIndex / 2], 0.15, 'sine', 0.05);
+                }
+                
+                currentNoteIndex = (currentNoteIndex + 1) % 8;
+            }, 250); // 240 BPM equivalent
+        }
+
+        function stopMusic() {
+            isMusicPlaying = false;
+            if (musicInterval) {
+                clearInterval(musicInterval);
+                musicInterval = null;
+            }
+        }
+
         // Game state
         let gameRunning = false;
         let score = 0;
@@ -258,6 +381,7 @@
 
         // Create bullet
         function shoot() {
+            playShootSound();
             if (player.powerup === 'spread') {
                 bullets.push({ x: player.x, y: player.y - 20, dx: 0, dy: -10, color: '#ff0' });
                 bullets.push({ x: player.x, y: player.y - 20, dx: -3, dy: -9, color: '#ff0' });
@@ -435,6 +559,8 @@
                     Math.abs(enemy.y - player.y) < (enemy.height + player.height) / 2) {
                     enemies.splice(eIndex, 1);
                     createExplosion(enemy.x, enemy.y, enemy.color);
+                    playExplosionSound();
+                    playHitSound();
                     lives--;
                     livesEl.textContent = lives;
                     
@@ -459,6 +585,7 @@
                         
                         if (enemy.health <= 0) {
                             createExplosion(enemy.x, enemy.y, enemy.color);
+                            playExplosionSound();
                             spawnPowerup(enemy.x, enemy.y);
                             score += enemy.score;
                             scoreEl.textContent = score;
@@ -467,6 +594,7 @@
                             if (score > level * 500) {
                                 level++;
                                 levelEl.textContent = level;
+                                playLevelUpSound();
                             }
                             
                             enemies.splice(eIndex, 1);
@@ -482,6 +610,8 @@
                 // Collision with player
                 if (Math.abs(powerup.x - player.x) < (powerup.width + player.width) / 2 &&
                     Math.abs(powerup.y - player.y) < (powerup.height + player.height) / 2) {
+                    
+                    playPowerupSound();
                     
                     if (powerup.type === 'life') {
                         lives++;
@@ -571,6 +701,9 @@
 
         // Start game
         function startGame() {
+            initAudio();
+            startMusic();
+            
             gameRunning = true;
             score = 0;
             level = 1;
@@ -599,6 +732,7 @@
         // Game over
         function gameOver() {
             gameRunning = false;
+            stopMusic();
             finalScoreEl.textContent = score;
             finalLevelEl.textContent = level;
             gameOverScreen.style.display = 'flex';
@@ -629,7 +763,10 @@
         });
 
         canvas.addEventListener('click', () => {
-            if (gameRunning) shoot();
+            if (gameRunning) {
+                initAudio();
+                shoot();
+            }
         });
 
         startBtn.addEventListener('click', startGame);
